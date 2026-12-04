@@ -366,4 +366,19 @@ class YouTubeStreamWalkerTest {
         assertEquals(FacetResolution.Miss(MissReason.NOT_FOUND), gone.resolve(song(), QualityRequest.Maximum))
         assertEquals(0, gone.failsafeAsked)
     }
+
+    @Test
+    fun `quality request selects max bitrate on healthy connection and caps on weak signal`() = runBlocking {
+        script.players["ANDROID_VR"] = { HttpResponse(200, ok("ANDROID_VR", 251, 250, 249, 140)) }
+        script.serving += listOf(url("ANDROID_VR", 251), url("ANDROID_VR", 250), url("ANDROID_VR", 249), url("ANDROID_VR", 140))
+
+        val maxResult = assertIs<YouTubeStreamWalker.Result.Found>(walker().walk(video, QualityRequest.Maximum))
+        assertEquals(251, maxResult.stream.itag)
+
+        val mediumResult = assertIs<YouTubeStreamWalker.Result.Found>(walker().walk(video, QualityRequest.Capped(96)))
+        assertEquals(250, mediumResult.stream.itag)
+
+        val lowResult = assertIs<YouTubeStreamWalker.Result.Found>(walker().walk(video, QualityRequest.Capped(64)))
+        assertEquals(249, lowResult.stream.itag)
+    }
 }

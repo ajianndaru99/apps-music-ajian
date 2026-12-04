@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -44,6 +43,7 @@ import app.podium.feature.online.OnlineActions
 import app.podium.sources.api.Shelf
 import app.podium.ytm.YtmFilterChips
 import app.podium.ytm.YtmGoogleSignInButton
+import app.podium.ytm.YtmHomeSkeleton
 import app.podium.ytm.YtmSectionHeader
 import app.podium.ytm.YtmSquareCard
 import app.podium.ytm.YtmTheme
@@ -180,6 +180,7 @@ fun YtmHomeScreen(
                 itemsIndexed(
                     items = recentlyPlayed.take(6),
                     key = { _, track -> "recent_${track.id.value}" },
+                    contentType = { _, _ -> "quick_pick" },
                 ) { _, track ->
                     YtmTrackRow(
                         track = track,
@@ -209,7 +210,11 @@ fun YtmHomeScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(charts, key = { "chart_${it.id}" }) { chart ->
+                        items(
+                            items = charts,
+                            key = { "chart_${it.id}" },
+                            contentType = { "chart_card" },
+                        ) { chart ->
                             YtmSquareCard(
                                 title = chart.title,
                                 subtitle = chart.subtitle,
@@ -242,6 +247,7 @@ fun YtmHomeScreen(
                     itemsIndexed(
                         items = spotlight.previewTracks.take(previewLimit),
                         key = { idx, t -> "top50_spot_${idx}_${t.id.value}" },
+                        contentType = { _, _ -> "top50_track" },
                     ) { idx, track ->
                         YtmTrackRow(
                             track = track,
@@ -265,15 +271,8 @@ fun YtmHomeScreen(
             }
 
             if (loading && shelves.isEmpty()) {
-                item(key = "loading") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(color = colors.onSurface)
-                    }
+                item(key = "loading", contentType = "home_skeleton") {
+                    YtmHomeSkeleton()
                 }
             } else if (errorMessage != null && shelves.isEmpty()) {
                 item(key = "error") {
@@ -305,6 +304,7 @@ fun YtmHomeScreen(
             items(
                 items = filteredShelves,
                 key = { "shelf_${it.id}" },
+                contentType = { "home_shelf" },
             ) { shelf ->
                 YtmShelfSection(
                     shelf = shelf,

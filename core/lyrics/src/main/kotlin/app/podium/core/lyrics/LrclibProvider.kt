@@ -113,17 +113,32 @@ class LrclibProvider(
             Fetched.NotFound -> Unit
             is Fetched.Problem -> return exact.answer
         }
-        return when (val search = fetch(searchUrl(request)) { body -> json.decodeFromString(ListSerializer(Record.serializer()), body) }) {
+        when (val search = fetch(searchUrl(request)) { body -> json.decodeFromString(ListSerializer(Record.serializer()), body) }) {
             is Fetched.Records -> {
-                val usable = search.records.filter { it.hasWords || it.instrumental }
-                val best = LyricsMatcher.best(request, usable.filter { it.isSynced }) { it.candidate() }
-                    ?: plainExact
-                    ?: LyricsMatcher.best(request, usable) { it.candidate() }
-                best?.let(::answer) ?: ProviderAnswer.NotFound
+                matchBestRecord(request, search.records, plainExact)?.let { return it }
             }
-            Fetched.NotFound -> plainExact?.let(::answer) ?: ProviderAnswer.NotFound
-            is Fetched.Problem -> plainExact?.let(::answer) ?: search.answer
+            Fetched.NotFound -> plainExact?.let { return answer(it) }
+            is Fetched.Problem -> return plainExact?.let(::answer) ?: search.answer
         }
+
+        // YouTube Music video titles often carry upload tags like "(Official Music Video)";
+        // retry search once with a cleaned title only if the raw search didn't find a match.
+        val cleaned = cleanYouTubeNoise(request)
+        if (cleaned == request) return plainExact?.let(::answer) ?: ProviderAnswer.NotFound
+
+        return when (val cleanedSearch = fetch(searchUrl(cleaned)) { body -> json.decodeFromString(ListSerializer(Record.serializer()), body) }) {
+            is Fetched.Records -> matchBestRecord(cleaned, cleanedSearch.records, plainExact) ?: ProviderAnswer.NotFound
+            Fetched.NotFound -> plainExact?.let(::answer) ?: ProviderAnswer.NotFound
+            is Fetched.Problem -> plainExact?.let(::answer) ?: cleanedSearch.answer
+        }
+    }
+
+    private fun matchBestRecord(request: LyricsRequest, records: List<Record>, fallbackPlain: Record?): ProviderAnswer? {
+        val usable = records.filter { it.hasWords || it.instrumental }
+        val best = LyricsMatcher.best(request, usable.filter { it.isSynced }) { it.candidate() }
+            ?: fallbackPlain
+            ?: LyricsMatcher.best(request, usable) { it.candidate() }
+        return best?.let(::answer)
     }
 
     private val Record.hasWords get() = !syncedLyrics.isNullOrBlank() || !plainLyrics.isNullOrBlank()
@@ -202,7 +217,20 @@ class LrclibProvider(
 
     private fun enc(s: String) = URLEncoder.encode(s.trim(), "UTF-8")
 
+    private fun cleanYouTubeNoise(request: LyricsRequest): LyricsRequest {
+        val cleanedTitle = cleanTitle(request.title)
+        return if (cleanedTitle.isBlank() || cleanedTitle == request.title) request else request.copy(title = cleanedTitle)
+    }
+
     companion object {
+        private val YOUTUBE_TAG_REGEX = Regex(
+            """\s*[\(\[]\s*(?:official(?:\s+(?:music|lyric|lyrics|audio|video))?|lyric(?:s)?(?:\s+video)?|audio|visualizer|mv|m/v|hd|hq|4k)\s*[\)\]]""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        internal fun cleanTitle(title: String): String =
+            title.replace(YOUTUBE_TAG_REGEX, " ").replace(Regex("""\s{2,}"""), " ").trim()
+
         /** Podium's own requests are at least this far apart. */
         const val MIN_INTERVAL_MS = 1_000L
 

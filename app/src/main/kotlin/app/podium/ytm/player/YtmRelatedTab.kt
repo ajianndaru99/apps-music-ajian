@@ -1,13 +1,18 @@
 package app.podium.ytm.player
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,20 +78,43 @@ fun YtmRelatedTab(
                 modifier = Modifier.padding(24.dp),
             )
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                itemsIndexed(related, key = { idx, t -> "${idx}_${t.id.value}" }) { index, track ->
-                    YtmTrackRow(
-                        track = track,
-                        isPlaying = currentId == track.id,
-                        isLiked = track.id in likedIds,
-                        onClick = { actions.play(related, index, "Related") },
-                        onPlayNext = { actions.playNext(track) },
-                        onAddToQueue = { actions.addToQueue(track) },
-                        onToggleLike = { graph.favorites.toggle(track.id) },
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Related radio (${related.size})",
+                        style = YtmTheme.type.labelMedium,
+                        color = colors.onSurfaceVariant,
                     )
+                    TextButton(onClick = { actions.play(related, 0, "Related") }) {
+                        Text("Play all", color = colors.onSurface, maxLines = 1, softWrap = false)
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                ) {
+                    itemsIndexed(
+                        items = related,
+                        key = { idx, t -> "${idx}_${t.id.value}" },
+                        contentType = { _, _ -> "related_track" },
+                    ) { _, track ->
+                        YtmTrackRow(
+                            track = track,
+                            isPlaying = currentId == track.id,
+                            isLiked = track.id in likedIds,
+                            // Play selected song + queue fresh recommendations automatically.
+                            onClick = { actions.playAlone(track) },
+                            onPlayNext = { actions.playNext(track) },
+                            onAddToQueue = { actions.addToQueue(track) },
+                            onToggleLike = { graph.favorites.toggle(track.id) },
+                        )
+                    }
                 }
             }
         }

@@ -93,7 +93,8 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
         prefs.edit { putBoolean(KEY_STAY_IN_PODIUM, enabled) }
     }
 
-    private val _onlineLyrics = MutableStateFlow(prefs.getBoolean(KEY_ONLINE_LYRICS, false))
+    // Enabled by default so lyrics appear automatically out of the box (toggleable in Settings).
+    private val _onlineLyrics = MutableStateFlow(prefs.getBoolean(KEY_ONLINE_LYRICS, true))
     override val onlineLyrics: StateFlow<Boolean> = _onlineLyrics.asStateFlow()
 
     override fun setOnlineLyrics(enabled: Boolean) {

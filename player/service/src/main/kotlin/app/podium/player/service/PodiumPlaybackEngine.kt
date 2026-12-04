@@ -94,7 +94,7 @@ class PodiumPlaybackEngine(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val queue = QueueManager()
-    private val itemResolver = QueueItemResolver(queue, deps.resolver)
+    private val itemResolver = QueueItemResolver(queue, deps.resolver, deps.quality)
     private val inFlight = ConcurrentHashMap<QueueUid, Deferred<ResolveOutcome>>()
     private var consecutiveErrors = 0
 
@@ -108,6 +108,7 @@ class PodiumPlaybackEngine(
         equivalents = { deps.equivalence?.exactEquivalents(it).orEmpty() },
     )
     private var autoplayJob: Job? = null
+    private var autoplayTargetUid: QueueUid? = null
     private var positionJob: Job? = null
     private var skipJob: Job? = null
     private var preCacheJob: Job? = null
@@ -587,20 +588,37 @@ class PodiumPlaybackEngine(
                 .collect { state ->
                     // Always the latest settings, even if the queue changed first.
                     val settings = deps.autoplay.value
-                    if (autoplayJob?.isActive == true || !autoplay.needsMore(state, settings)) return@collect
-                    val current = state.current?.track ?: return@collect
+                    val currentItem = state.current
+                    if (currentItem == null || !autoplay.needsMore(state, settings)) return@collect
+                    val current = currentItem.track
                     val environment = deps.registry.get(current.source.sourceId)?.descriptor?.environment
                     if (environment != app.podium.sources.api.MusicEnvironment.ONLINE) return@collect
+                    if (autoplayJob?.isActive == true) {
+                        if (autoplayTargetUid == currentItem.uid) return@collect
+                        autoplayJob?.cancel()
+                    }
+                    autoplayTargetUid = currentItem.uid
                     autoplayJob = scope.launch {
-                        val recent = if (settings.avoidRepeats) deps.playedSince(deps.clock.nowMillis() - RECENT_WINDOW_MS) else emptySet()
-                        val request = RecommendationRequest(autoplay.seeds(state), autoplay.exclusions(state, recent, settings), AutoplayEngine.BATCH * 2)
-                        val candidates = runCatching { engine.recommend(request) }.onFailure { Log.w(TAG, "autoplay failed", it) }.getOrDefault(emptyList())
-                        val latest = queue.state.value
-                        val picked = autoplay.pick(candidates, latest, recent, settings)
-                        if (picked.isNotEmpty() && latest.current?.track?.id == current.id) {
-                            deps.catalog.remember(picked)
-                            apply(queue.appendAutoplay(picked))
-                            Log.d(TAG, "autoplay added ${picked.size}")
+                        try {
+                            val recent = if (settings.avoidRepeats) deps.playedSince(deps.clock.nowMillis() - RECENT_WINDOW_MS) else emptySet()
+                            val request = RecommendationRequest(autoplay.seeds(state), autoplay.exclusions(state, recent, settings), AutoplayEngine.BATCH * 2)
+                            val candidates = runCatching { engine.recommend(request) }.onFailure { Log.w(TAG, "autoplay failed", it) }.getOrDefault(emptyList())
+                            val latest = queue.state.value
+                            val picked = autoplay.pick(candidates, latest, recent, settings).ifEmpty {
+                                // Better to continue music from candidates than stop silently when recent-play filtering is saturated.
+                                if (candidates.isNotEmpty() && latest.upNext.isEmpty()) {
+                                    autoplay.pick(candidates, latest, emptySet(), settings.copy(avoidRepeats = false))
+                                } else {
+                                    emptyList()
+                                }
+                            }
+                            if (picked.isNotEmpty() && latest.current?.uid == currentItem.uid) {
+                                deps.catalog.remember(picked)
+                                apply(queue.appendAutoplay(picked))
+                                Log.d(TAG, "autoplay added ${picked.size}")
+                            }
+                        } finally {
+                            if (autoplayTargetUid == currentItem.uid) autoplayTargetUid = null
                         }
                     }
                 }
@@ -742,7 +760,7 @@ class PodiumPlaybackEngine(
 
     // --- Resolution ----------------------------------------------------------------------------------
 
-    /** Resolve the current item and the next one before they open, so fallbacks happen before playback. */
+    /** Resolve the current item and the next two ahead before they open, so fallbacks and transitions are instant. */
     private fun preResolveAround(uid: QueueUid) {
         startResolve(uid)
         val items = queue.state.value.items
@@ -755,6 +773,7 @@ class PodiumPlaybackEngine(
             preCacheJob?.cancel()
             preCacheTargetUid = null
         }
+        items.getOrNull(index + 2)?.let { startResolve(it.uid) }
     }
 
     private fun scheduleFullNextPreCache(
@@ -812,11 +831,15 @@ class PodiumPlaybackEngine(
                 .getOrElse { ResolveOutcome.Failed(app.podium.sources.api.HealthOutcome.UNKNOWN, it.message, emptyList()) }
             if (outcome is ResolveOutcome.Resolved) {
                 Log.d(TAG, "resolved $uid via ${outcome.selection.path} from ${outcome.selection.servedBy}")
+                if (!outcome.reused) deps.onStreamNetworkHealthy()
                 // Before the loader waiting on this hears of it: its item may need rebuilding first.
                 matchStreamKind(uid, outcome.selection)
                 considerUpgrade(uid, outcome)
             } else {
                 Log.w(TAG, "could not resolve $uid: $outcome")
+                if (outcome is ResolveOutcome.Failed && outcome.outcome == app.podium.sources.api.HealthOutcome.NETWORK_FAILURE) {
+                    deps.onStreamNetworkDegraded()
+                }
             }
             deferred.complete(outcome)
             inFlight.remove(uid, deferred)

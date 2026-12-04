@@ -1,11 +1,18 @@
 package app.podium.ytm
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -124,68 +131,87 @@ fun YtmApp(
                         .weight(1f)
                         .fillMaxWidth(),
                 ) {
-                    when (val route = tabState.currentRoute) {
-                        YtmRoute.Home -> YtmHomeScreen(
-                            graph = graph,
-                            actions = actions,
-                            onOpenCollection = { id, title -> tabState.navigate(YtmRoute.Collection(id, title)) },
-                            onOpenArtist = { id, name -> tabState.navigate(YtmRoute.Artist(id, name)) },
-                            onSignIn = { graph.onlineService.signIn() },
-                        )
-                        YtmRoute.Explore -> YtmExploreScreen(
-                            graph = graph,
-                            actions = actions,
-                            onOpenGenre = { genre, query -> tabState.navigate(YtmRoute.Genre(genre, query)) },
-                            onOpenSettings = { tabState.navigate(YtmRoute.Settings) },
-                        )
-                        YtmRoute.Library -> YtmLibraryScreen(
-                            graph = graph,
-                            actions = actions,
-                            onSourceAction = onSourceAction,
-                            onOpenCollection = { id, title -> tabState.navigate(YtmRoute.Collection(id, title)) },
-                            onOpenArtist = { id, name -> tabState.navigate(YtmRoute.Artist(id, name)) },
-                        )
-                        YtmRoute.Search -> YtmSearchScreen(
-                            graph = graph,
-                            actions = actions,
-                            onBack = { tabState.pop() },
-                            onOpenCollection = { id, title -> tabState.navigate(YtmRoute.Collection(id, title)) },
-                            onOpenArtist = { id, name -> tabState.navigate(YtmRoute.Artist(id, name)) },
-                        )
-                        is YtmRoute.Collection -> YtmCollectionScreen(
-                            id = route.id,
-                            initialTitle = route.title,
-                            graph = graph,
-                            actions = actions,
-                            onBack = { tabState.pop() },
-                            onOpenArtist = { id, name -> tabState.navigate(YtmRoute.Artist(id, name)) },
-                        )
-                        is YtmRoute.Artist -> YtmArtistScreen(
-                            id = route.id,
-                            initialName = route.name,
-                            graph = graph,
-                            actions = actions,
-                            onBack = { tabState.pop() },
-                            onOpenCollection = { id, title -> tabState.navigate(YtmRoute.Collection(id, title)) },
-                            onOpenArtist = { id, name -> tabState.navigate(YtmRoute.Artist(id, name)) },
-                        )
-                        is YtmRoute.Genre -> YtmGenreScreen(
-                            genre = route.name,
-                            searchQuery = route.query,
-                            graph = graph,
-                            actions = actions,
-                            onBack = { tabState.pop() },
-                            onOpenCollection = { id, title -> tabState.navigate(YtmRoute.Collection(id, title)) },
-                            onOpenArtist = { id, name -> tabState.navigate(YtmRoute.Artist(id, name)) },
-                        )
-                        YtmRoute.Settings -> YtmSettingsScreen(
-                            graph = graph,
-                            onBack = { tabState.pop() },
-                        )
+                    AnimatedContent(
+                        targetState = tabState.currentRoute,
+                        transitionSpec = {
+                            val isRootSwitch = (initialState is YtmRoute.Home || initialState is YtmRoute.Explore || initialState is YtmRoute.Library) &&
+                                (targetState is YtmRoute.Home || targetState is YtmRoute.Explore || targetState is YtmRoute.Library)
+                            if (isRootSwitch) {
+                                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                            } else {
+                                (slideInHorizontally(tween(220)) { it / 10 } + fadeIn(tween(200))) togetherWith
+                                    (slideOutHorizontally(tween(160)) { -it / 16 } + fadeOut(tween(140)))
+                            }
+                        },
+                        label = "ytm_route_transition",
+                    ) { route ->
+                        when (route) {
+                            YtmRoute.Home -> YtmHomeScreen(
+                                graph = graph,
+                                actions = actions,
+                                onOpenCollection = { id, title -> tabState.navigate(YtmRoute.Collection(id, title)) },
+                                onOpenArtist = { id, name -> tabState.navigate(YtmRoute.Artist(id, name)) },
+                                onSignIn = { graph.onlineService.signIn() },
+                            )
+                            YtmRoute.Explore -> YtmExploreScreen(
+                                graph = graph,
+                                actions = actions,
+                                onOpenGenre = { genre, query -> tabState.navigate(YtmRoute.Genre(genre, query)) },
+                                onOpenSettings = { tabState.navigate(YtmRoute.Settings) },
+                            )
+                            YtmRoute.Library -> YtmLibraryScreen(
+                                graph = graph,
+                                actions = actions,
+                                onSourceAction = onSourceAction,
+                                onOpenCollection = { id, title -> tabState.navigate(YtmRoute.Collection(id, title)) },
+                                onOpenArtist = { id, name -> tabState.navigate(YtmRoute.Artist(id, name)) },
+                            )
+                            YtmRoute.Search -> YtmSearchScreen(
+                                graph = graph,
+                                actions = actions,
+                                onBack = { tabState.pop() },
+                                onOpenCollection = { id, title -> tabState.navigate(YtmRoute.Collection(id, title)) },
+                                onOpenArtist = { id, name -> tabState.navigate(YtmRoute.Artist(id, name)) },
+                            )
+                            is YtmRoute.Collection -> YtmCollectionScreen(
+                                id = route.id,
+                                initialTitle = route.title,
+                                graph = graph,
+                                actions = actions,
+                                onBack = { tabState.pop() },
+                                onOpenArtist = { id, name -> tabState.navigate(YtmRoute.Artist(id, name)) },
+                            )
+                            is YtmRoute.Artist -> YtmArtistScreen(
+                                id = route.id,
+                                initialName = route.name,
+                                graph = graph,
+                                actions = actions,
+                                onBack = { tabState.pop() },
+                                onOpenCollection = { id, title -> tabState.navigate(YtmRoute.Collection(id, title)) },
+                                onOpenArtist = { id, name -> tabState.navigate(YtmRoute.Artist(id, name)) },
+                            )
+                            is YtmRoute.Genre -> YtmGenreScreen(
+                                genre = route.name,
+                                searchQuery = route.query,
+                                graph = graph,
+                                actions = actions,
+                                onBack = { tabState.pop() },
+                                onOpenCollection = { id, title -> tabState.navigate(YtmRoute.Collection(id, title)) },
+                                onOpenArtist = { id, name -> tabState.navigate(YtmRoute.Artist(id, name)) },
+                            )
+                            YtmRoute.Settings -> YtmSettingsScreen(
+                                graph = graph,
+                                onBack = { tabState.pop() },
+                            )
+                        }
                     }
                 }
 
-                if (snapshot.isActive && tabState.showBottomBar) {
+                AnimatedVisibility(
+                    visible = snapshot.isActive && tabState.showBottomBar,
+                    enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
+                ) {
                     YtmMiniPlayer(
                         graph = graph,
                         onOpen = { nowPlayingOpen = true },

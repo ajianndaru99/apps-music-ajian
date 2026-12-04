@@ -246,10 +246,107 @@ class AiExploreCuratorTest {
         )
 
         val result = curator.loadExplore()
-        assertEquals(2, calledUrls.size)
+        assertTrue(calledUrls.any { "generativelanguage.googleapis.com" in it })
+        assertTrue(calledUrls.any { "api.groq.com" in it })
         assertEquals(ExploreBlueprintSource.AI_GROQ, result.source)
         assertEquals("Weekend Groove", result.genres.first().title)
         assertTrue(result.statusNote?.contains("Groq", ignoreCase = true) == true)
+    }
+
+    @Test
+    fun `rankGeminiModels skips argon pro thinking preview and picks free-tier flash-lite`() = runBlocking {
+        val listModelsJson = """
+            {
+              "models": [
+                {"name": "models/gemini-4-argon", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.1-pro", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.5-flash-preview", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-2.5-flash-tts", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]}
+              ]
+            }
+        """.trimIndent()
+
+        val ranked = rankGeminiModels(listModelsJson)
+        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-2.5-flash"), ranked)
+        assertFalse(isFreeTierEligibleModel(AiExploreProvider.GEMINI, "gemini-4-argon"))
+        assertFalse(isFreeTierEligibleModel(AiExploreProvider.GEMINI, "gemini-3.1-pro"))
+        assertTrue(isFreeTierEligibleModel(AiExploreProvider.GEMINI, "gemini-3.5-flash-lite"))
+    }
+
+    @Test
+    fun `stored argon workingModel is auto-purged and recovers to flash-lite without hitting groq`() = runBlocking {
+        val now = 1_700_000_000_000L
+        settings.setAiExploreProvider(AiExploreProvider.GEMINI)
+        settings.setAiExploreApiKey("AIza-wife-samsung")
+        settings.setAiExploreBackupProvider(AiExploreProvider.GROQ)
+        settings.setAiExploreBackupApiKey("gsk-backup")
+        // Simulate older app version having saved gemini-4-argon and a stale rate-limit / groq failover note.
+        store.setWorkingModel(AiExploreProvider.GEMINI, "gemini-4-argon")
+        store.setRateLimitedUntilMs(now + 12L * 60 * 60 * 1000)
+
+        val calledModels = mutableListOf<String>()
+        val okGemini = """{"candidates":[{"content":{"parts":[{"text":"{\"profileSummary\":\"Recovered Gemini\",\"genres\":[{\"title\":\"Flash Picks\",\"query\":\"pop hits\",\"badge\":\"For You\"}],\"shelves\":[{\"title\":\"Trending\",\"subtitle\":\"Fresh\",\"query\":\"top hits\"}]}"}]}}]}"""
+        val curator = AiExploreCurator(
+            store = store,
+            online = online,
+            settings = settings,
+            accountKey = { "google:wife" },
+            nowMillis = { now },
+            localeCountry = { "ID" },
+            transport = AiHttpTransport { _, url, _, _ ->
+                calledModels += url
+                if (url.contains("argon")) {
+                    AiHttpResponse(429, "RESOURCE_EXHAUSTED")
+                } else if (url.contains("api.groq.com")) {
+                    error("Should recover with Gemini Flash-Lite instead of calling Groq")
+                } else {
+                    AiHttpResponse(200, okGemini)
+                }
+            },
+        )
+
+        val result = curator.loadExplore()
+        assertEquals(ExploreBlueprintSource.AI_GEMINI, result.source)
+        assertFalse(calledModels.any { "argon" in it })
+        assertTrue(calledModels.any { "flash" in it })
+        assertEquals("gemini-3.5-flash-lite", curator.quotaStatus().activeModel)
+    }
+
+    @Test
+    fun `per-model 429 on primary flash model retries alternate flash model before groq failover`() = runBlocking {
+        val now = 1_700_000_000_000L
+        settings.setAiExploreProvider(AiExploreProvider.GEMINI)
+        settings.setAiExploreApiKey("AIza-per-model-429")
+        settings.setAiExploreBackupProvider(AiExploreProvider.GROQ)
+        settings.setAiExploreBackupApiKey("gsk-backup")
+
+        val attemptedUrls = mutableListOf<String>()
+        val okGemini = """{"candidates":[{"content":{"parts":[{"text":"{\"profileSummary\":\"Second Flash model worked\",\"genres\":[{\"title\":\"Indie Chill\",\"query\":\"indie\",\"badge\":\"Discover\"}],\"shelves\":[{\"title\":\"Daily Mix\",\"subtitle\":\"For you\",\"query\":\"indie mix\"}]}"}]}}]}"""
+        val curator = AiExploreCurator(
+            store = store,
+            online = online,
+            settings = settings,
+            accountKey = { "google:fallback429" },
+            nowMillis = { now },
+            localeCountry = { "ID" },
+            transport = AiHttpTransport { method, url, _, _ ->
+                attemptedUrls += "$method $url"
+                when {
+                    method == "GET" -> AiHttpResponse(200, """{"models":[{"name":"models/gemini-2.5-flash-lite","supportedGenerationMethods":["generateContent"]}]}""")
+                    url.contains("gemini-3.5-flash-lite") -> AiHttpResponse(429, "Per-model RPM exceeded")
+                    url.contains("gemini-2.5-flash-lite") -> AiHttpResponse(200, okGemini)
+                    else -> AiHttpResponse(404, "not found")
+                }
+            },
+        )
+
+        val result = curator.loadExplore()
+        assertEquals(ExploreBlueprintSource.AI_GEMINI, result.source)
+        assertEquals("gemini-2.5-flash-lite", curator.quotaStatus().activeModel)
+        assertEquals(1, curator.quotaStatus().callsUsedToday)
+        assertFalse(attemptedUrls.any { "groq" in it })
     }
 
     @Test

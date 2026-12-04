@@ -148,4 +148,20 @@ class OnlineAutoplayTest {
         settle()
         assertTrue(engine.queue.state.value.items.take(3).all { it.origin == QueueOrigin.RADIO })
     }
+
+    @Test
+    fun `switching quickly to a single track always restarts and populates autoplay`() {
+        val first = online.tracks[0]
+        val quickPick = online.tracks[1]
+        runBlocking {
+            engine.playContext(listOf(first.id), 0, first.title, shuffle = false)
+            // Switch immediately while the first track's recommendation request may still be in flight.
+            engine.playContext(listOf(quickPick.id), 0, quickPick.title, shuffle = false)
+        }
+        settle()
+        val items = engine.queue.state.value.items
+        assertEquals(quickPick.id, engine.queue.state.value.current?.track?.id)
+        assertTrue(items.size > 1, "expected autoplay to populate after switching to a quick pick")
+        assertTrue(items.drop(1).all { it.origin == QueueOrigin.AUTOPLAY })
+    }
 }

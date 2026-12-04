@@ -1,10 +1,19 @@
 package app.podium.ytm.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -47,8 +57,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -328,7 +342,7 @@ fun YtmSettingsScreen(
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
                             shape = RoundedCornerShape(50),
                         ) {
-                            Text("Clear")
+                            Text("Clear", maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -402,7 +416,7 @@ fun YtmSettingsScreen(
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
                             shape = RoundedCornerShape(50),
                         ) {
-                            Text("Clear")
+                            Text("Clear", maxLines = 1, softWrap = false)
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -473,7 +487,7 @@ fun YtmSettingsScreen(
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
                             shape = RoundedCornerShape(50),
                         ) {
-                            Text("Check now")
+                            Text("Check now", maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -525,6 +539,7 @@ private fun SettingsToggleRow(
 
 private enum class AiKeyConfirmAction { SAVE, REMOVE }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AiKeyConfigCard(
     title: String,
@@ -592,12 +607,14 @@ private fun AiKeyConfigCard(
                         if (action == AiKeyConfirmAction.SAVE) "Confirm" else "Remove",
                         color = colors.background,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingConfirm = null }) {
-                    Text("Cancel", color = colors.onSurfaceVariant)
+                    Text("Cancel", color = colors.onSurfaceVariant, maxLines = 1, softWrap = false)
                 }
             },
         )
@@ -608,7 +625,7 @@ private fun AiKeyConfigCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(colors.surfaceVariant)
-            .padding(12.dp),
+            .padding(14.dp),
     ) {
         Row(
             modifier = Modifier
@@ -617,12 +634,18 @@ private fun AiKeyConfigCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text(
                         text = title,
                         style = YtmTheme.type.titleMedium,
                         color = colors.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (isSaved) {
                         Row(
@@ -643,11 +666,13 @@ private fun AiKeyConfigCard(
                                 text = "Connected",
                                 style = YtmTheme.type.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = statusGreen,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 val subtitleText = if (isSaved) {
                     val providerShort = if (savedProvider == AiExploreProvider.GEMINI) "Gemini" else "Groq"
                     val modelPart = verifiedModel?.let { " • $it" }.orEmpty()
@@ -659,117 +684,177 @@ private fun AiKeyConfigCard(
                     text = subtitleText,
                     style = YtmTheme.type.labelSmall,
                     color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(colors.surface)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
                 Text(
                     text = if (expanded) "Hide" else "View",
                     style = YtmTheme.type.labelMedium,
                     color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
                 )
+                Spacer(Modifier.width(2.dp))
                 Icon(
                     imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                     contentDescription = if (expanded) "Hide key section" else "View key section",
                     tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
 
-        if (expanded) {
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AiExploreProvider.entries.forEach { provider ->
-                    val selected = providerDraft == provider
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (selected) colors.chipSelectedBg else colors.chipUnselectedBg)
-                            .clickable { providerDraft = provider }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            text = if (provider == AiExploreProvider.GEMINI) "Gemini Flash-Lite" else "Groq Llama-3.3",
-                            style = YtmTheme.type.labelMedium.copy(
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            ),
-                            color = if (selected) colors.chipSelectedFg else colors.chipUnselectedFg,
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
+            exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(animationSpec = tween(140)),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(12.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AiExploreProvider.entries.forEach { provider ->
+                        val selected = providerDraft == provider
+                        val bg by animateColorAsState(
+                            targetValue = if (selected) colors.chipSelectedBg else colors.chipUnselectedBg,
+                            animationSpec = tween(180),
+                            label = "ai_provider_chip_bg",
                         )
+                        val fg by animateColorAsState(
+                            targetValue = if (selected) colors.chipSelectedFg else colors.chipUnselectedFg,
+                            animationSpec = tween(180),
+                            label = "ai_provider_chip_fg",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(bg)
+                                .clickable { providerDraft = provider }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = if (provider == AiExploreProvider.GEMINI) "Gemini Flash-Lite" else "Groq Llama-3.3",
+                                style = YtmTheme.type.labelMedium.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = fg,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
-            }
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = keyDraft,
-                onValueChange = { keyDraft = it },
-                singleLine = true,
-                label = {
-                    Text(
-                        if (providerDraft == AiExploreProvider.GEMINI) {
-                            "Gemini API Key (aistudio.google.com)"
-                        } else {
-                            "Groq API Key (console.groq.com)"
-                        },
-                    )
-                },
-                visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    IconButton(onClick = { revealKey = !revealKey }) {
-                        Icon(
-                            imageVector = if (revealKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                            contentDescription = if (revealKey) "Hide key" else "Show key",
-                            tint = colors.onSurfaceVariant,
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = if (providerDraft == AiExploreProvider.GEMINI) {
+                        "Gemini API Key • aistudio.google.com"
+                    } else {
+                        "Groq API Key • console.groq.com"
+                    },
+                    style = YtmTheme.type.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = keyDraft,
+                    onValueChange = { keyDraft = it.replace("\n", "").replace("\r", "") },
+                    singleLine = true,
+                    maxLines = 1,
+                    placeholder = {
+                        Text(
+                            text = if (providerDraft == AiExploreProvider.GEMINI) "Paste AIza... key" else "Paste gsk_... key",
+                            style = YtmTheme.type.bodyMedium,
+                            color = colors.onSurfaceMuted,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = colors.onSurface,
-                    unfocusedTextColor = colors.onSurface,
-                    focusedBorderColor = colors.onSurface,
-                    unfocusedBorderColor = colors.divider,
-                    focusedLabelColor = colors.onSurface,
-                    unfocusedLabelColor = colors.onSurfaceVariant,
-                    cursorColor = colors.onSurface,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val saveEnabled = keyDraft.trim().isNotEmpty() && (!isSaved || hasPendingChange)
-                Button(
-                    onClick = {
-                        if (isSaved) {
-                            pendingConfirm = AiKeyConfirmAction.SAVE
-                        } else {
-                            onApply(providerDraft, keyDraft.trim())
-                            expanded = false
-                            revealKey = false
+                    },
+                    textStyle = YtmTheme.type.bodyMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.onSurface,
+                    ),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done,
+                    ),
+                    visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { revealKey = !revealKey }) {
+                            Icon(
+                                imageVector = if (revealKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (revealKey) "Hide key" else "Show key",
+                                tint = colors.onSurfaceVariant,
+                            )
                         }
                     },
-                    enabled = saveEnabled,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accent,
-                        contentColor = colors.background,
-                        disabledContainerColor = colors.chipUnselectedBg,
-                        disabledContentColor = colors.onSurfaceMuted,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.onSurface,
+                        unfocusedTextColor = colors.onSurface,
+                        focusedBorderColor = colors.onSurface,
+                        unfocusedBorderColor = colors.divider,
+                        focusedContainerColor = colors.background.copy(alpha = 0.35f),
+                        unfocusedContainerColor = colors.background.copy(alpha = 0.2f),
+                        cursorColor = colors.onSurface,
                     ),
-                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        if (isSaved) "Update key" else "Save key",
-                        color = if (saveEnabled) colors.background else colors.onSurfaceMuted,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                if (isSaved) {
-                    OutlinedButton(
-                        onClick = { pendingConfirm = AiKeyConfirmAction.REMOVE },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
+                    val saveEnabled = keyDraft.trim().isNotEmpty() && (!isSaved || hasPendingChange)
+                    Button(
+                        onClick = {
+                            if (isSaved) {
+                                pendingConfirm = AiKeyConfirmAction.SAVE
+                            } else {
+                                onApply(providerDraft, keyDraft.trim())
+                                expanded = false
+                                revealKey = false
+                            }
+                        },
+                        enabled = saveEnabled,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accent,
+                            contentColor = colors.background,
+                            disabledContainerColor = colors.chipUnselectedBg,
+                            disabledContentColor = colors.onSurfaceMuted,
+                        ),
                         shape = RoundedCornerShape(50),
                     ) {
-                        Text("Remove")
+                        Text(
+                            text = if (isSaved) "Update key" else "Save key",
+                            color = if (saveEnabled) colors.background else colors.onSurfaceMuted,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    if (isSaved) {
+                        OutlinedButton(
+                            onClick = { pendingConfirm = AiKeyConfirmAction.REMOVE },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Text("Remove", maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }

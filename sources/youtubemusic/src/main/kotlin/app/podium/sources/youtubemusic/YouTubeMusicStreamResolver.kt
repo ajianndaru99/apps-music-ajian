@@ -152,7 +152,7 @@ internal open class YouTubeMusicStreamResolver(
     /** One extraction, blocking (run on the resolver's IO scope). Open for tests. */
     protected open fun extract(track: Track, videoId: String, quality: QualityRequest): FacetResolution {
         val walk = walker?.takeIf { track.kind != MediaKind.LIVE } ?: return failsafe(track, videoId, quality)
-        val walked = runBlocking { walk.walk(videoId) }
+        val walked = runBlocking { walk.walk(videoId, quality) }
         when (walked) {
             is YouTubeStreamWalker.Result.Found -> return resolution(track, walked.stream)
             is YouTubeStreamWalker.Result.Unplayable -> return FacetResolution.Miss(walked.reason)
@@ -300,17 +300,30 @@ internal open class YouTubeMusicStreamResolver(
         val validStreams = streams.filter { !it.content.isNullOrBlank() }
         if (validStreams.isEmpty()) return null
 
-        val opusStreams = validStreams.filter { it.format == MediaFormat.WEBMA_OPUS || it.itag == 251 }
+        val pool = when (quality) {
+            QualityRequest.Maximum -> validStreams
+            is QualityRequest.Capped -> {
+                val underCap = validStreams.filter { s ->
+                    val kbps = kbpsOf(s.averageBitrate, s.bitrate)
+                    kbps != null && kbps <= quality.maxKbps
+                }
+                underCap.ifEmpty {
+                    listOfNotNull(validStreams.minByOrNull { kbpsOf(it.averageBitrate, it.bitrate) ?: Int.MAX_VALUE })
+                }
+            }
+        }
+
+        val opusStreams = pool.filter { it.format == MediaFormat.WEBMA_OPUS || it.itag in OPUS_ITAGS }
         if (opusStreams.isNotEmpty()) {
-            return opusStreams.maxByOrNull { it.averageBitrate } ?: opusStreams.first()
+            return opusStreams.maxByOrNull { kbpsOf(it.averageBitrate, it.bitrate) ?: 0 } ?: opusStreams.first()
         }
 
-        val aacStreams = validStreams.filter { it.format == MediaFormat.M4A || it.itag == 140 }
+        val aacStreams = pool.filter { it.format == MediaFormat.M4A || it.itag in AAC_ITAGS }
         if (aacStreams.isNotEmpty()) {
-            return aacStreams.maxByOrNull { it.averageBitrate } ?: aacStreams.first()
+            return aacStreams.maxByOrNull { kbpsOf(it.averageBitrate, it.bitrate) ?: 0 } ?: aacStreams.first()
         }
 
-        return validStreams.maxByOrNull { it.averageBitrate } ?: validStreams.first()
+        return pool.maxByOrNull { kbpsOf(it.averageBitrate, it.bitrate) ?: 0 } ?: pool.first()
     }
 
     internal fun extractExpiryMillis(url: String): Long? {
@@ -343,6 +356,8 @@ internal open class YouTubeMusicStreamResolver(
     internal companion object {
         /** The song playing and the next one; more would only slow both down. */
         const val MAX_PARALLEL = 2
+        private val OPUS_ITAGS = setOf(251, 250, 249)
+        private val AAC_ITAGS = setOf(140, 139, 141)
         const val RECENT_MILLIS = 15 * 60_000L
         const val RECENT_LIMIT = 64
 

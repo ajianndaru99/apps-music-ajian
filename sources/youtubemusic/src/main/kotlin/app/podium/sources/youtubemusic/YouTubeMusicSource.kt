@@ -642,9 +642,42 @@ class YouTubeMusicSource internal constructor(
 
     override val recommendations: RecommendationFacet = object : RecommendationFacet {
         override suspend fun related(seeds: List<Track>, limit: Int, exclude: Set<TrackId>): Outcome<List<Track>> {
-            val seed = seeds.firstOrNull { it.source.sourceId == id } ?: return Outcome.Success(emptyList())
-            val videoId = seed.source.providerKey
-            return radio(videoId, "RDAMVM$videoId", limit, exclude + seeds.map { it.id })
+            val ytmSeeds = seeds.filter { it.source.sourceId == id }.ifEmpty { return Outcome.Success(emptyList()) }
+            val seedIds = seeds.mapTo(HashSet()) { it.id }
+            val strictExclude = exclude + seedIds
+            var firstFailure: Outcome.Failure? = null
+
+            // AutoplayEngine puts the currently playing track LAST in seeds, so iterate in reverse.
+            for (seed in ytmSeeds.asReversed()) {
+                val videoId = seed.source.providerKey
+                for (playlistId in listOf("RDAMVM$videoId", "RD$videoId", null)) {
+                    when (val res = radio(videoId, playlistId, limit, strictExclude)) {
+                        is Outcome.Success -> if (res.value.isNotEmpty()) return res
+                        is Outcome.Failure -> if (firstFailure == null) firstFailure = res
+                    }
+                }
+            }
+
+            // Secondary fallback: try the current track's artist radio when song mix is unavailable.
+            val primarySeed = ytmSeeds.last()
+            val primaryArtist = primarySeed.artists.firstOrNull()?.id
+            if (primaryArtist != null) {
+                when (val res = artistRadio(primaryArtist, limit, strictExclude)) {
+                    is Outcome.Success -> if (res.value.isNotEmpty()) return res
+                    is Outcome.Failure -> if (firstFailure == null) firstFailure = res
+                }
+            }
+
+            // Last resort if strict recent-play exclusions filtered out all mix tracks: only exclude current seeds.
+            if (exclude.isNotEmpty()) {
+                val videoId = primarySeed.source.providerKey
+                for (playlistId in listOf("RDAMVM$videoId", "RD$videoId")) {
+                    val relaxed = radio(videoId, playlistId, limit, seedIds)
+                    if (relaxed is Outcome.Success && relaxed.value.isNotEmpty()) return relaxed
+                }
+            }
+
+            return firstFailure ?: Outcome.Success(emptyList())
         }
 
         override suspend fun artistRadio(artist: ArtistId, limit: Int, exclude: Set<TrackId>): Outcome<List<Track>> =
@@ -664,7 +697,7 @@ class YouTubeMusicSource internal constructor(
             artistPage(artist.value.substringAfter(TrackId.SEPARATOR)).map { page -> page.related.take(limit).map(mapper::artist) }
     }
 
-    private suspend fun radio(videoId: String?, playlistId: String, limit: Int, exclude: Set<TrackId>, params: String? = null): Outcome<List<Track>> {
+    private suspend fun radio(videoId: String?, playlistId: String?, limit: Int, exclude: Set<TrackId>, params: String? = null): Outcome<List<Track>> {
         val found = LinkedHashMap<String, YtmSong>()
         var page = when (val r = client.next(videoId, playlistId, params).watch()) {
             is Outcome.Failure -> return r

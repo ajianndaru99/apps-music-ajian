@@ -1,7 +1,13 @@
 package app.podium.ytm
 
 import android.content.Intent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -220,12 +226,22 @@ fun YtmFilterChips(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(options.size) { index ->
+        items(options.size, key = { options[it] }, contentType = { "filter_chip" }) { index ->
             val selected = index == selectedIndex
+            val bg by animateColorAsState(
+                targetValue = if (selected) colors.chipSelectedBg else colors.chipUnselectedBg,
+                animationSpec = tween(180),
+                label = "ytm_chip_bg",
+            )
+            val fg by animateColorAsState(
+                targetValue = if (selected) colors.chipSelectedFg else colors.chipUnselectedFg,
+                animationSpec = tween(180),
+                label = "ytm_chip_fg",
+            )
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) colors.chipSelectedBg else colors.chipUnselectedBg)
+                    .background(bg)
                     .clickable { onSelect(index) }
                     .padding(horizontal = 14.dp, vertical = 8.dp),
             ) {
@@ -234,7 +250,9 @@ fun YtmFilterChips(
                     style = YtmTheme.type.labelMedium.copy(
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     ),
-                    color = if (selected) colors.chipSelectedFg else colors.chipUnselectedFg,
+                    color = fg,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -268,11 +286,23 @@ fun YtmTrackRow(
             .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val activeColor by animateColorAsState(
+            targetValue = if (isPlaying) colors.primary else colors.onSurface,
+            animationSpec = tween(200),
+            label = "ytm_track_title",
+        )
+        val indexColor by animateColorAsState(
+            targetValue = if (isPlaying) colors.primary else colors.onSurfaceVariant,
+            animationSpec = tween(200),
+            label = "ytm_track_index",
+        )
         if (indexLabel != null) {
             Text(
                 text = indexLabel,
                 style = YtmTheme.type.bodyMedium,
-                color = if (isPlaying) colors.primary else colors.onSurfaceVariant,
+                color = indexColor,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier.width(28.dp),
             )
         } else {
@@ -289,7 +319,7 @@ fun YtmTrackRow(
             Text(
                 text = track.title,
                 style = YtmTheme.type.titleMedium,
-                color = if (isPlaying) colors.primary else colors.onSurface,
+                color = activeColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -546,6 +576,90 @@ fun rememberYtmOnlineActions(
             }
 
             override val nowPlaying = kotlinx.coroutines.flow.MutableStateFlow<Track?>(null)
+        }
+    }
+}
+
+@Composable
+fun YtmShimmerPlaceholder(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 6.dp,
+) {
+    val transition = rememberInfiniteTransition(label = "ytm_shimmer")
+    val shift by transition.animateFloat(
+        initialValue = -200f,
+        targetValue = 700f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1150, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "ytm_shimmer_shift",
+    )
+    val brush = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFF1A1A1A),
+            Color(0xFF2B2B2B),
+            Color(0xFF1A1A1A),
+        ),
+        start = Offset(shift, 0f),
+        end = Offset(shift + 240f, 120f),
+    )
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(brush),
+    )
+}
+
+@Composable
+fun YtmHomeSkeleton(modifier: Modifier = Modifier) {
+    Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        YtmShimmerPlaceholder(modifier = Modifier.width(150.dp).height(22.dp), cornerRadius = 6.dp)
+        Spacer(Modifier.height(12.dp))
+        repeat(5) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                YtmShimmerPlaceholder(modifier = Modifier.size(50.dp), cornerRadius = 4.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    YtmShimmerPlaceholder(modifier = Modifier.fillMaxWidth(0.68f).height(15.dp))
+                    Spacer(Modifier.height(6.dp))
+                    YtmShimmerPlaceholder(modifier = Modifier.fillMaxWidth(0.42f).height(12.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        YtmShimmerPlaceholder(modifier = Modifier.width(180.dp).height(22.dp), cornerRadius = 6.dp)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(3) {
+                Column(modifier = Modifier.width(136.dp)) {
+                    YtmShimmerPlaceholder(modifier = Modifier.size(136.dp), cornerRadius = 8.dp)
+                    Spacer(Modifier.height(8.dp))
+                    YtmShimmerPlaceholder(modifier = Modifier.fillMaxWidth(0.85f).height(13.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun YtmExploreSkeleton(modifier: Modifier = Modifier) {
+    Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        YtmShimmerPlaceholder(modifier = Modifier.fillMaxWidth().height(92.dp), cornerRadius = 14.dp)
+        Spacer(Modifier.height(16.dp))
+        YtmShimmerPlaceholder(modifier = Modifier.width(140.dp).height(22.dp), cornerRadius = 6.dp)
+        Spacer(Modifier.height(12.dp))
+        repeat(4) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                YtmShimmerPlaceholder(modifier = Modifier.weight(1f).height(56.dp), cornerRadius = 8.dp)
+                YtmShimmerPlaceholder(modifier = Modifier.weight(1f).height(56.dp), cornerRadius = 8.dp)
+            }
         }
     }
 }

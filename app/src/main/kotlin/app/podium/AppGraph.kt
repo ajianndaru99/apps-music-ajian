@@ -379,6 +379,9 @@ class AppGraph(val context: Context) {
     /** Where the music is heard and whether it's muted, for the status bar (D-52). */
     val audioOutput by lazy { app.podium.player.service.AudioOutputMonitor(context) }
 
+    /** Adapts target audio bitrate to signal quality so tracks open rapidly even on weak connections. */
+    val qualityMonitor by lazy { AdaptiveQualityMonitor(context, clock) }
+
     private var musicAccess = localSource.hasPermission()
 
     /** The user granted or revoked a runtime permission (e.g. music access). */
@@ -409,6 +412,9 @@ class AppGraph(val context: Context) {
         override val streamProviders = this@AppGraph.customSources
         override val streamCache get() = this@AppGraph.streamCache
         override val preCacheNext = this@AppGraph.deviceSettings.preCacheNext
+        override val quality = { qualityMonitor.currentQuality() }
+        override fun onStreamNetworkDegraded() = qualityMonitor.recordNetworkDegraded()
+        override fun onStreamNetworkHealthy() = qualityMonitor.recordStreamHealthy()
         override suspend fun playedSince(sinceMillis: Long) = onlineStore.playedSince(sinceMillis)
 
         override fun sessionActivity(context: Context): PendingIntent = PendingIntent.getActivity(

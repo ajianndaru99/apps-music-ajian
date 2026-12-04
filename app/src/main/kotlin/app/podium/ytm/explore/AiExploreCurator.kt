@@ -118,6 +118,8 @@ class AiExploreCurator internal constructor(
         val cached = store.readBlueprint(activeAccount)
         val provider = settings.aiExploreProvider.value
         val backupProvider = settings.aiExploreBackupProvider.value
+        val primaryModel = validWorkingModelOrNull(provider)
+        val backupModel = validWorkingModelOrNull(backupProvider)
         return AiQuotaStatus(
             callsUsedToday = store.callsOnDay(dayKey(now)),
             maxCallsPerDay = MAX_AI_CALLS_PER_DAY,
@@ -126,8 +128,19 @@ class AiExploreCurator internal constructor(
             hasApiKey = settings.aiExploreApiKey.value.isNotBlank(),
             hasBackupKey = settings.aiExploreBackupApiKey.value.isNotBlank(),
             provider = provider,
-            activeModel = store.workingModel(provider) ?: store.workingModel(backupProvider),
+            activeModel = primaryModel ?: backupModel,
         )
+    }
+
+    private fun validWorkingModelOrNull(provider: AiExploreProvider): String? {
+        val saved = store.workingModel(provider)?.trim().orEmpty()
+        if (saved.isEmpty()) return null
+        if (!isFreeTierEligibleModel(provider, saved)) {
+            // Auto-heal stale paid-only models (e.g. gemini-4-argon) saved by older versions.
+            store.setWorkingModel(provider, null)
+            return null
+        }
+        return saved
     }
 
     /**
@@ -164,13 +177,22 @@ class AiExploreCurator internal constructor(
         val primaryProvider = settings.aiExploreProvider.value
         val backupKey = settings.aiExploreBackupApiKey.value.trim()
         val backupProvider = settings.aiExploreBackupProvider.value
+        val savedPrimaryModel = store.workingModel(primaryProvider)?.trim().orEmpty()
+        val purgedBlockedPrimaryModel = savedPrimaryModel.isNotEmpty() && !isFreeTierEligibleModel(primaryProvider, savedPrimaryModel)
+        if (purgedBlockedPrimaryModel) {
+            store.setWorkingModel(primaryProvider, null)
+            store.setRateLimitedUntilMs(0L)
+        }
         val cached = store.readBlueprint(key)
-        val rateLimitedUntil = store.rateLimitedUntilMs()
+        val rateLimitedUntil = if (purgedBlockedPrimaryModel) 0L else store.rateLimitedUntilMs()
         val hasAnyKey = primaryKey.isNotEmpty() || backupKey.isNotEmpty()
 
         // Within 24h TTL without manual refresh -> return cached instantaneously (0 AI calls).
         if (!forceRefresh && cached != null && now - cached.generatedAtMs < CACHE_TTL_MS) {
-            val shouldUpgradeFallback = cached.source == ExploreBlueprintSource.LOCAL_FALLBACK &&
+            val shouldUpgradeFailover = purgedBlockedPrimaryModel &&
+                primaryKey.isNotEmpty() &&
+                cached.statusNote?.contains("limit", ignoreCase = true) == true
+            val shouldUpgradeFallback = (cached.source == ExploreBlueprintSource.LOCAL_FALLBACK || shouldUpgradeFailover) &&
                 hasAnyKey &&
                 rateLimitedUntil <= now &&
                 store.callsOnDay(dayKey(now)) < MAX_AI_CALLS_PER_DAY
@@ -348,17 +370,20 @@ class AiExploreCurator internal constructor(
         today: String,
     ): AiCallOutcome {
         val candidates = buildList {
-            store.workingModel(provider)?.takeIf { it.isNotBlank() }?.let { add(it) }
-            addAll(defaultModelCandidates(provider))
+            validWorkingModelOrNull(provider)?.let { add(it) }
+            addAll(defaultModelCandidates(provider).filter { isFreeTierEligibleModel(provider, it) })
         }.distinct().toMutableList()
 
         var discovered = false
         var lastOutcome: AiCallOutcome = AiCallOutcome.Failed("no models")
+        var rateLimitedAttempts = 0
+        var lastRetryAfter: Long? = null
         var idx = 0
         var attempts = 0
 
         while (idx < candidates.size && attempts < MAX_MODEL_CANDIDATES_PER_REQUEST) {
             val model = candidates[idx++]
+            if (!isFreeTierEligibleModel(provider, model)) continue
             attempts++
             val result = invokeSingleModel(provider, model, apiKey, prompt, accountKey, now)
 
@@ -369,8 +394,26 @@ class AiExploreCurator internal constructor(
                     return AiCallOutcome.Success(result.blueprint)
                 }
                 is SingleModelResult.RateLimited -> {
-                    store.incrementCallsOnDay(today)
-                    return AiCallOutcome.RateLimited(result.retryAfterSeconds)
+                    if (store.workingModel(provider) == model) {
+                        store.setWorkingModel(provider, null)
+                    }
+                    rateLimitedAttempts++
+                    lastRetryAfter = result.retryAfterSeconds
+                    lastOutcome = AiCallOutcome.RateLimited(result.retryAfterSeconds)
+                    if (rateLimitedAttempts >= MAX_RATE_LIMIT_FALLBACK_ATTEMPTS) {
+                        store.incrementCallsOnDay(today)
+                        return AiCallOutcome.RateLimited(lastRetryAfter)
+                    }
+                    if (!discovered) {
+                        discovered = true
+                        val liveModels = discoverModels(provider, apiKey)
+                        if (liveModels.isNotEmpty()) {
+                            val alreadyTried = candidates.subList(0, idx).toSet()
+                            val tail = candidates.subList(idx, candidates.size).toList()
+                            candidates.subList(idx, candidates.size).clear()
+                            candidates.addAll((liveModels + tail).filter { it !in alreadyTried }.distinct())
+                        }
+                    }
                 }
                 is SingleModelResult.ModelNotFound -> {
                     // HTTP 404: model retired/unavailable on this key (0 quota consumed).
@@ -394,6 +437,10 @@ class AiExploreCurator internal constructor(
                     return AiCallOutcome.Failed(result.reason)
                 }
             }
+        }
+        if (rateLimitedAttempts > 0) {
+            store.incrementCallsOnDay(today)
+            return AiCallOutcome.RateLimited(lastRetryAfter)
         }
         return lastOutcome
     }
@@ -772,15 +819,16 @@ class AiExploreCurator internal constructor(
         const val RATE_LIMIT_BACKOFF_MS = 24L * 60 * 60 * 1000
         const val MAX_AI_CALLS_PER_DAY = 5
         private const val MAX_MODEL_CANDIDATES_PER_REQUEST = 8
+        private const val MAX_RATE_LIMIT_FALLBACK_ATTEMPTS = 2
 
         fun defaultModelCandidates(provider: AiExploreProvider): List<String> = when (provider) {
             AiExploreProvider.GEMINI -> listOf(
                 "gemini-3.5-flash-lite",
+                "gemini-2.5-flash-lite",
+                "gemini-2.5-flash",
+                "gemini-3.1-flash-lite",
                 "gemini-3.8-flash",
                 "gemini-3.6-flash",
-                "gemini-3.1-flash-lite",
-                "gemini-2.5-flash",
-                "gemini-2.5-flash-lite",
                 "gemini-2.0-flash",
             )
             AiExploreProvider.GROQ -> listOf(
@@ -793,6 +841,49 @@ class AiExploreCurator internal constructor(
 
 private val GEMINI_VERSION_REGEX = Regex("""gemini-(\d+)(?:\.(\d+))?""")
 
+private val BLOCKED_GEMINI_FREE_TIER_TOKENS = listOf(
+    "argon",
+    "pro",
+    "ultra",
+    "deep",
+    "computer",
+    "thinking",
+    "reasoning",
+    "exp",
+    "preview",
+    "tts",
+    "image",
+    "audio",
+    "live",
+    "embedding",
+    "robotics",
+    "vision",
+    "veo",
+    "imagen",
+    "gemma",
+    "learnlm",
+)
+
+internal fun isFreeTierEligibleModel(provider: AiExploreProvider, model: String): Boolean {
+    val lower = model.trim().removePrefix("models/").lowercase()
+    if (lower.isEmpty()) return false
+    val tokens = lower.split('-', '_', '.', '/').filter { it.isNotEmpty() }.toSet()
+    return when (provider) {
+        AiExploreProvider.GEMINI -> {
+            if (!lower.startsWith("gemini-")) return false
+            if ("flash" !in tokens && "flash" !in lower) return false
+            tokens.none { tok ->
+                tok in BLOCKED_GEMINI_FREE_TIER_TOKENS ||
+                    tok.startsWith("exp") ||
+                    tok.startsWith("preview")
+            } && "argon" !in lower
+        }
+        AiExploreProvider.GROQ -> {
+            "whisper" !in lower && "guard" !in lower && "tts" !in tokens && "vision" !in lower
+        }
+    }
+}
+
 internal fun rankGeminiModels(modelsJson: String): List<String> = runCatching {
     val root = JSONObject(modelsJson)
     val arr = root.optJSONArray("models") ?: return emptyList()
@@ -800,11 +891,7 @@ internal fun rankGeminiModels(modelsJson: String): List<String> = runCatching {
     for (i in 0 until arr.length()) {
         val obj = arr.optJSONObject(i) ?: continue
         val rawName = obj.optString("name").removePrefix("models/").trim()
-        val lower = rawName.lowercase()
-        if (!lower.startsWith("gemini")) continue
-        if ("tts" in lower || "image" in lower || "audio" in lower || "live" in lower ||
-            "embedding" in lower || "robotics" in lower || "vision" in lower
-        ) continue
+        if (!isFreeTierEligibleModel(AiExploreProvider.GEMINI, rawName)) continue
 
         val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
         var canGenerate = false
@@ -816,13 +903,13 @@ internal fun rankGeminiModels(modelsJson: String): List<String> = runCatching {
         }
         if (!canGenerate) continue
 
+        val lower = rawName.lowercase()
         val match = GEMINI_VERSION_REGEX.find(lower)
         val major = match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
         val minor = match?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
         var score = major * 100 + minor * 10
         if ("flash-lite" in lower) score += 25
         else if ("flash" in lower) score += 15
-        if ("exp" in lower || "preview" in lower) score -= 5
         ranked += score to rawName
     }
     ranked.sortedByDescending { it.first }.map { it.second }.distinct()

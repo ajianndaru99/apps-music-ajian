@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import app.podium.player.api.TrackCatalog
 import app.podium.sources.api.ArtworkResolver
+import app.podium.sources.api.QualityRequest
 import app.podium.sources.api.SourceHealthMonitor
 import app.podium.sources.api.SourceRegistry
 import app.podium.sources.api.resolve.EquivalenceStore
@@ -63,6 +64,15 @@ interface PlaybackDependencies {
 
     /** Whether full background pre-caching of the next track in queue is enabled. */
     val preCacheNext: StateFlow<Boolean> get() = DefaultPreCacheNext
+
+    /** Target stream quality tier (adapts to signal strength for fast loading). */
+    val quality: () -> QualityRequest get() = { QualityRequest.Maximum }
+
+    /** Notifies adaptive quality tracking that a network timeout or stream stall occurred. */
+    fun onStreamNetworkDegraded() {}
+
+    /** Notifies adaptive quality tracking that a stream resolved and loaded cleanly. */
+    fun onStreamNetworkHealthy() {}
 
     /** Songs played since a time (for avoid-repeats), from ONLINE history. */
     suspend fun playedSince(sinceMillis: Long): Set<TrackId> = emptySet()

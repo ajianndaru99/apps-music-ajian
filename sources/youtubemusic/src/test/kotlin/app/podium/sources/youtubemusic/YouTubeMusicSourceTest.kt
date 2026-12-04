@@ -204,6 +204,24 @@ class YouTubeMusicSourceTest {
     }
 
     @Test
+    fun `related prefers the current (last) seed and falls back to RD mix when RDAMVM fails`() = runTest {
+        service.answer = { s ->
+            when {
+                "RADIO-TOKEN" in s.url -> ok(Fixtures.radioMore)
+                "RDAMVMnewseed00001" in s.body -> HttpResponse(404, ByteArray(0))
+                "RDnewseed00001" in s.body -> ok(Fixtures.radio)
+                else -> HttpResponse(404, ByteArray(0))
+            }
+        }
+        val oldSeed = YouTubeMusicMapper(YouTubeMusicSource.SOURCE_ID).track(YtmSong("oldseed00001", "Old Song", emptyList()))
+        val currentSeed = YouTubeMusicMapper(YouTubeMusicSource.SOURCE_ID).track(YtmSong("newseed00001", "Quick Pick", emptyList()))
+        val related = (source.recommendations!!.related(listOf(oldSeed, currentSeed), 5, emptySet()) as Outcome.Success).value
+        assertTrue(related.isNotEmpty())
+        assertTrue(service.api("next").any { "RDnewseed00001" in it.body })
+        assertFalse(service.api("next").any { "RDAMVMoldseed00001" in it.body && "RDnewseed00001" !in it.body && related.isEmpty() })
+    }
+
+    @Test
     fun `every song resolves directly as a stream, download is not permitted`() = runTest {
         val fakeResolver = object : YouTubeMusicStreamResolver(
             YouTubeMusicSource.SOURCE_ID,

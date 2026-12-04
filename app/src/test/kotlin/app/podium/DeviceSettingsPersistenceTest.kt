@@ -110,4 +110,13 @@ class DeviceSettingsPersistenceTest {
         assertEquals(true, again.immersive.value)
         assertFalse(again.titleBarBattery.value)
     }
+
+    @Test
+    fun `online lyrics are enabled by default and persist opt-out`() {
+        context.getSharedPreferences("device", Context.MODE_PRIVATE).edit().clear().commit()
+        val fresh = SharedPrefsDeviceSettings(context)
+        assertEquals(true, fresh.onlineLyrics.value)
+        fresh.setOnlineLyrics(false)
+        assertFalse(SharedPrefsDeviceSettings(context).onlineLyrics.value)
+    }
 }

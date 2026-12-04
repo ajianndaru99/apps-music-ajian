@@ -2,6 +2,7 @@ package app.podium.sources.youtubemusic
 
 import app.podium.core.model.Codec
 import app.podium.sources.api.MissReason
+import app.podium.sources.api.QualityRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -144,7 +145,7 @@ internal class YouTubeStreamWalker(
         }
     }
 
-    suspend fun walk(videoId: String): Result {
+    suspend fun walk(videoId: String, quality: QualityRequest = QualityRequest.Maximum): Result {
         restore()
         settleBackup()
         val verdicts = mutableListOf<Verdict>()
@@ -162,12 +163,12 @@ internal class YouTubeStreamWalker(
                 if (identity.trial && identity.key !in StreamWalkDebug.potFor) continue
                 // Signed out, a token is the only way these serve; signed in, Premium may do without.
                 if (identity.needsPoToken && poTokens == null && !identity.needsSession) continue
-                var verdict = ask(identity, videoId, signedIn)
+                var verdict = ask(identity, videoId, signedIn, quality)
                 if (verdict == Verdict.BotCheck && !rotated) {
                     rotated = true
                     visitor(identity, fresh = true)
                     StreamWalkDebug.note { "walk $videoId ${identity.key}: bot check, asking again with a fresh visitor" }
-                    verdict = ask(identity, videoId, signedIn)
+                    verdict = ask(identity, videoId, signedIn, quality)
                 }
                 when (verdict) {
                     is Verdict.Plays -> {
@@ -296,10 +297,10 @@ internal class YouTubeStreamWalker(
 
     // --- One app -----------------------------------------------------------------------------------------
 
-    private suspend fun ask(identity: PlayerIdentity, videoId: String, signedIn: StreamSession?): Verdict {
+    private suspend fun ask(identity: PlayerIdentity, videoId: String, signedIn: StreamSession?, quality: QualityRequest): Verdict {
         val started = now()
         val seen = Seen()
-        val verdict = ask(identity, videoId, seen, signedIn?.takeIf { identity.needsSession })
+        val verdict = ask(identity, videoId, seen, signedIn?.takeIf { identity.needsSession }, quality)
         StreamWalkDebug.note {
             val reason = seen.reason?.let { " \"${it.take(TRACE_REASON_CHARS)}\"" }.orEmpty()
             val probes = if (seen.probes.isEmpty()) "" else " probe ${seen.probes.joinToString(", ")}"
@@ -320,7 +321,7 @@ internal class YouTubeStreamWalker(
         val notes = mutableListOf<String>()
     }
 
-    private suspend fun ask(identity: PlayerIdentity, videoId: String, seen: Seen, signedIn: StreamSession?): Verdict {
+    private suspend fun ask(identity: PlayerIdentity, videoId: String, seen: Seen, signedIn: StreamSession?, quality: QualityRequest): Verdict {
         // An app signed in as the listener's browser asks (and its streams are asked for) with that browser's agent.
         val agent = if (signedIn != null && identity.usesSessionAgent) signedIn.userAgent else identity.userAgent
         val player = if (identity.needsPlayerScript) {
@@ -354,7 +355,7 @@ internal class YouTubeStreamWalker(
         if (status != null && status != "OK") return unavailable(status, playability.str("reason").orEmpty())
         // An answer about another video: the app was turned away with a stand-in.
         if (json.obj("videoDetails")?.str("videoId") != videoId) return Verdict.Refused
-        val formats = formats(json, identity, agent)
+        val formats = formats(json, identity, agent, quality)
         seen.streams = formats.size
         val tried = formats.take(PROBES_PER_APP)
         val candidates = if (player != null) {
@@ -515,12 +516,12 @@ internal class YouTubeStreamWalker(
      * The app's audio formats, best first: Opus, then AAC, higher bitrate first. Plain addresses
      * only, unless the app's player script can be run.
      */
-    private fun formats(json: JsonObject, identity: PlayerIdentity, agent: String): List<Format> {
+    private fun formats(json: JsonObject, identity: PlayerIdentity, agent: String, quality: QualityRequest): List<Format> {
         val streaming = json.obj("streamingData") ?: return emptyList()
         val expiresIn = streaming.str("expiresInSeconds")?.toLongOrNull()
         val duration = json.obj("videoDetails")?.str("lengthSeconds")?.toLongOrNull()?.takeIf { it > 0 }?.times(1000)
         val formats = (streaming["adaptiveFormats"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-        return formats.mapNotNull { f ->
+        val extracted = formats.mapNotNull { f ->
             val mime = f.str("mimeType") ?: return@mapNotNull null
             if (!mime.startsWith("audio/") || f.bool("isDrc") == true) return@mapNotNull null
             val cipher = f.str("signatureCipher")?.takeIf { identity.needsPlayerScript }?.let(::query)
@@ -546,10 +547,26 @@ internal class YouTubeStreamWalker(
                 expiresAtMillis = expireOf(url) ?: expiresIn?.let { now() + it * 1000 },
                 contentLength = f.str("contentLength")?.toLongOrNull()?.takeIf { it > 0 },
             ), s = cipher?.get("s"), sp = cipher?.get("sp"), n = if (identity.needsPlayerScript) param(url, "n")?.let(::decoded) else null)
-        }.sortedWith(
-            compareBy<Format> { if (it.stream.codec == Codec.OPUS) 0 else if (it.stream.codec == Codec.AAC) 1 else 2 }
-                .thenByDescending { it.stream.bitrateKbps ?: 0 },
-        )
+        }
+        return when (quality) {
+            QualityRequest.Maximum -> extracted.sortedWith(
+                compareBy<Format> { if (it.stream.codec == Codec.OPUS) 0 else if (it.stream.codec == Codec.AAC) 1 else 2 }
+                    .thenByDescending { it.stream.bitrateKbps ?: 0 },
+            )
+            is QualityRequest.Capped -> {
+                val cap = quality.maxKbps
+                extracted.sortedWith(
+                    // Streams within bitrate cap come first (Opus > AAC, highest inside cap first);
+                    // if none fit under cap, fall back to the lowest available excess bitrate.
+                    compareBy<Format> { (it.stream.bitrateKbps ?: Int.MAX_VALUE) > cap }
+                        .thenBy { if (it.stream.codec == Codec.OPUS) 0 else if (it.stream.codec == Codec.AAC) 1 else 2 }
+                        .thenByDescending {
+                            val kbps = it.stream.bitrateKbps
+                            if (kbps != null && kbps <= cap) kbps else -(kbps ?: Int.MAX_VALUE)
+                        },
+                )
+            }
+        }
     }
 
     // --- The guest visitor -------------------------------------------------------------------------------

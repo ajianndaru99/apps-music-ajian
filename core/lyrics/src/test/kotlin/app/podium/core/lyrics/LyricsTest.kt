@@ -335,6 +335,29 @@ two"}"""
         assertEquals(ProviderAnswer.Offline, LrclibProvider(Script(listOf({ throw UnknownHostException() }))).lookup(request))
         assertEquals(ProviderAnswer.NotFound, LrclibProvider(Script(emptyList())).lookup(request.copy(title = " ")))
     }
+
+    @Test
+    fun `youtube upload clutter falls back to cleaned title search`() = runTest {
+        val youtubeRequest = LyricsRequest("ytmusic|1", "Coastline (Official Music Video)", "Northern Sines", null, 200_000)
+        val searchHits = """[{"trackName":"Coastline","artistName":"Northern Sines","albumName":"Woodland","duration":200.0,"syncedLyrics":"[00:05.00] Clean line"}]"""
+        val seenUrls = mutableListOf<String>()
+        val http = object : LyricsHttp {
+            override suspend fun get(url: String): Pair<Int, String> = error("unused")
+            override suspend fun reply(url: String): LyricsHttp.Reply {
+                seenUrls += url
+                return when {
+                    seenUrls.size == 1 -> LyricsHttp.Reply(404, "{}", null)
+                    seenUrls.size == 2 -> LyricsHttp.Reply(200, "[]", null)
+                    else -> LyricsHttp.Reply(200, searchHits, null)
+                }
+            }
+        }
+        val answer = LrclibProvider(http).lookup(youtubeRequest)
+        val syncedFound = assertIs<Lyrics.Synced>(assertIs<ProviderAnswer.Found>(answer).lyrics)
+        assertEquals("Clean line", syncedFound.lines.single().text)
+        assertEquals(3, seenUrls.size)
+        assertFalse(seenUrls.last().contains("Official", ignoreCase = true))
+    }
 }
 
 /** Asking the lyrics service politely (D-84): its waits honoured, backing off without one, requests spaced. */

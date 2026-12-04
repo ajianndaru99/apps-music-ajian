@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -46,6 +45,7 @@ import app.podium.core.model.PlaylistId
 import app.podium.feature.online.OnlineActions
 import app.podium.sources.api.PlaylistDetail
 import app.podium.ytm.YtmArtworkImage
+import app.podium.ytm.YtmHomeSkeleton
 import app.podium.ytm.YtmTheme
 import app.podium.ytm.YtmTrackRow
 import app.podium.ytm.openArtistAction
@@ -113,8 +113,8 @@ fun YtmCollectionScreen(
         }
 
         if (loading && detail == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = colors.onSurface)
+            Box(Modifier.fillMaxSize()) {
+                YtmHomeSkeleton(modifier = Modifier.padding(top = 8.dp))
             }
         } else if (errorMessage != null && detail == null) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {

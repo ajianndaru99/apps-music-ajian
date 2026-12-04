@@ -52,6 +52,7 @@ import app.podium.AppGraph
 import app.podium.core.common.Outcome
 import app.podium.core.model.Track
 import app.podium.feature.online.OnlineActions
+import app.podium.ytm.YtmExploreSkeleton
 import app.podium.ytm.YtmSectionHeader
 import app.podium.ytm.YtmSquareCard
 import app.podium.ytm.YtmTheme
@@ -166,20 +167,13 @@ fun YtmExploreScreen(
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
             if (loading && blueprint == null) {
-                item(key = "loading") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(48.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(color = colors.onSurface)
-                    }
+                item(key = "loading", contentType = "explore_skeleton") {
+                    YtmExploreSkeleton()
                 }
             }
 
             blueprint?.let { bp ->
-                item(key = "explore_banner") {
+                item(key = "explore_banner", contentType = "explore_banner") {
                     AiExploreHeaderCard(
                         blueprint = bp,
                         hasAnyApiKey = aiApiKey.isNotBlank() || aiBackupKey.isNotBlank(),
@@ -209,7 +203,11 @@ fun YtmExploreScreen(
                 }
 
                 val rows = combinedGenres.chunked(2)
-                items(rows, key = { pair -> pair.joinToString("_") { it.title } }) { pair ->
+                items(
+                    items = rows,
+                    key = { pair -> pair.joinToString("_") { it.title } },
+                    contentType = { "genre_row" },
+                ) { pair ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
