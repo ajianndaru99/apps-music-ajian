@@ -71,7 +71,7 @@ fun YtmUpNextTab(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(if (autoplayOn) colors.primary.copy(alpha = 0.2f) else colors.chipBackground)
+                    .background(if (autoplayOn) colors.primary.copy(alpha = 0.2f) else colors.chipUnselectedBg)
                     .border(
                         BorderStroke(1.dp, if (autoplayOn) colors.primary else colors.divider),
                         RoundedCornerShape(50),
@@ -183,7 +183,7 @@ fun YtmUpNextTab(
                             )
                             Text(
                                 text = "Finding YouTube Music recommendations...",
-                                style = YtmTheme.type.bodySmall,
+                                style = YtmTheme.type.labelSmall,
                                 color = colors.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

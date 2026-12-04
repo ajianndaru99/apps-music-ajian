@@ -760,7 +760,7 @@ class PodiumPlaybackEngine(
 
     // --- Resolution ----------------------------------------------------------------------------------
 
-    /** Resolve the current item and the next two ahead before they open, so fallbacks and transitions are instant. */
+    /** Resolve the current item and the next one immediately, then pre-resolve the following track once +1 finishes. */
     private fun preResolveAround(uid: QueueUid) {
         startResolve(uid)
         val items = queue.state.value.items
@@ -769,11 +769,19 @@ class PodiumPlaybackEngine(
         if (nextItem != null) {
             val nextDeferred = startResolve(nextItem.uid)
             scheduleFullNextPreCache(nextItem, nextDeferred)
+            val twoAhead = items.getOrNull(index + 2)
+            if (twoAhead != null) {
+                scope.launch {
+                    runCatching { nextDeferred.await() }
+                    if (queue.state.value.current?.uid == uid) {
+                        startResolve(twoAhead.uid)
+                    }
+                }
+            }
         } else {
             preCacheJob?.cancel()
             preCacheTargetUid = null
         }
-        items.getOrNull(index + 2)?.let { startResolve(it.uid) }
     }
 
     private fun scheduleFullNextPreCache(
