@@ -1,8 +1,12 @@
+@file:OptIn(UnstableApi::class)
+
 package app.podium.player.service
 
 import android.content.Context
 import android.os.Looper
+import androidx.annotation.OptIn
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.test.utils.TestExoPlayerBuilder
 import androidx.media3.test.utils.robolectric.TestPlayerRunHelper
 import androidx.test.core.app.ApplicationProvider
@@ -62,17 +66,44 @@ class PlaybackPipelineTest {
 
     private val engine: PodiumPlaybackEngine
 
+    private val logBuffer = java.io.ByteArrayOutputStream()
+    private val previousLogStream = org.robolectric.shadows.ShadowLog.stream
+
+    @get:org.junit.Rule
+    val captureRule = org.junit.rules.TestRule { base, description ->
+        object : org.junit.runners.model.Statement() {
+            override fun evaluate() {
+                try {
+                    base.evaluate()
+                } catch (t: Throwable) {
+                    val raw = logBuffer.toString().lines().filter { it.isNotBlank() }
+                    val interesting = raw.filter { "E/" in it || "W/" in it || "Exception" in it || "Error" in it || "loadError" in it }
+                        .ifEmpty { raw }
+                        .takeLast(4)
+                        .joinToString(" | ")
+                    throw AssertionError("${description.methodName}: logs=[$interesting] orig=${t.message}", t)
+                }
+            }
+        }
+    }
+
     init {
+        org.robolectric.shadows.ShadowLog.stream = java.io.PrintStream(logBuffer)
         registry.register(primary)
         registry.register(mirror)
         catalog.remember(primary.allTracks() + mirror.allTracks())
         engine = PodiumPlaybackEngine(context, deps) { ctx, mediaSourceFactory ->
-            TestExoPlayerBuilder(ctx).setMediaSourceFactory(mediaSourceFactory).build()
+            TestExoPlayerBuilder(ctx).setMediaSourceFactory(mediaSourceFactory).build().also {
+                it.addAnalyticsListener(androidx.media3.exoplayer.util.EventLogger())
+            }
         }
     }
 
     @After
-    fun tearDown() = engine.release()
+    fun tearDown() {
+        org.robolectric.shadows.ShadowLog.stream = previousLogStream
+        engine.release()
+    }
 
     private fun t(title: String): Track = primary.allTracks().first { it.title == title }
 
@@ -114,26 +145,10 @@ class PlaybackPipelineTest {
         assertEquals(ResolutionPath.EXACT_FALLBACK.name, published.getString(PodiumExtras.RESOLUTION_PATH))
     }
 
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Test
     fun `an exact copy from another source is chosen before playback starts`() {
-        val logBuffer = java.io.ByteArrayOutputStream()
-        val oldStream = org.robolectric.shadows.ShadowLog.stream
-        org.robolectric.shadows.ShadowLog.stream = java.io.PrintStream(logBuffer)
-        engine.player.addAnalyticsListener(androidx.media3.exoplayer.util.EventLogger())
-        try {
-            play("Missing Master")
-            TestPlayerRunHelper.run(engine.player).untilState(Player.STATE_READY)
-        } catch (t: Throwable) {
-            val raw = logBuffer.toString().lines().filter { it.isNotBlank() }
-            val tail = raw.filter { "E/" in it || "W/" in it || "EventLogger" in it || "Exception" in it }
-                .ifEmpty { raw }
-                .takeLast(3)
-                .joinToString(" | ")
-            throw AssertionError("logs=$tail orig=${t.message}", t)
-        } finally {
-            org.robolectric.shadows.ShadowLog.stream = oldStream
-        }
+        play("Missing Master")
+        TestPlayerRunHelper.run(engine.player).untilState(Player.STATE_READY)
 
         val selection = assertNotNull(engine.queue.state.value.current?.selection)
         assertEquals(ResolutionPath.EXACT_FALLBACK, selection.path)
