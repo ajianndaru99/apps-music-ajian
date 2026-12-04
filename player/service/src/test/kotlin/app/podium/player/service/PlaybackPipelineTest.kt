@@ -114,10 +114,26 @@ class PlaybackPipelineTest {
         assertEquals(ResolutionPath.EXACT_FALLBACK.name, published.getString(PodiumExtras.RESOLUTION_PATH))
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Test
     fun `an exact copy from another source is chosen before playback starts`() {
-        play("Missing Master")
-        TestPlayerRunHelper.run(engine.player).untilState(Player.STATE_READY)
+        val logBuffer = java.io.ByteArrayOutputStream()
+        val oldStream = org.robolectric.shadows.ShadowLog.stream
+        org.robolectric.shadows.ShadowLog.stream = java.io.PrintStream(logBuffer)
+        engine.player.addAnalyticsListener(androidx.media3.exoplayer.util.EventLogger())
+        try {
+            play("Missing Master")
+            TestPlayerRunHelper.run(engine.player).untilState(Player.STATE_READY)
+        } catch (t: Throwable) {
+            val raw = logBuffer.toString().lines().filter { it.isNotBlank() }
+            val tail = raw.filter { "E/" in it || "W/" in it || "EventLogger" in it || "Exception" in it }
+                .ifEmpty { raw }
+                .takeLast(3)
+                .joinToString(" | ")
+            throw AssertionError("logs=$tail orig=${t.message}", t)
+        } finally {
+            org.robolectric.shadows.ShadowLog.stream = oldStream
+        }
 
         val selection = assertNotNull(engine.queue.state.value.current?.selection)
         assertEquals(ResolutionPath.EXACT_FALLBACK, selection.path)

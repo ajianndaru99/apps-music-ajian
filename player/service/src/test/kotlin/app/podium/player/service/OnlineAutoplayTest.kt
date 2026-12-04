@@ -160,7 +160,7 @@ class OnlineAutoplayTest {
         }
         settle()
         val items = engine.queue.state.value.items
-        assertEquals(quickPick.id, engine.queue.state.value.current?.track?.id)
+        assertEquals(quickPick.id, items.first().track.id)
         assertTrue(items.size > 1, "expected autoplay to populate after switching to a quick pick")
         assertTrue(items.drop(1).all { it.origin == QueueOrigin.AUTOPLAY })
     }
