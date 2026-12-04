@@ -77,11 +77,13 @@ class PlaybackPipelineTest {
                     base.evaluate()
                 } catch (t: Throwable) {
                     val raw = logBuffer.toString().lines().filter { it.isNotBlank() }
-                    val interesting = raw.filter { "E/" in it || "W/" in it || "Exception" in it || "Error" in it || "loadError" in it }
-                        .ifEmpty { raw }
-                        .takeLast(4)
-                        .joinToString(" | ")
-                    throw AssertionError("${description.methodName}: logs=[$interesting] orig=${t.message}", t)
+                    val engineErr = raw.lastOrNull { "PodiumEngine" in it && "could not resolve" in it }
+                        ?.substringAfter("could not resolve ")
+                        ?: raw.filter { ("E/" in it || "W/" in it || "Exception" in it) && "WakeLockManager" !in it }
+                            .ifEmpty { raw }
+                            .takeLast(2)
+                            .joinToString(" | ")
+                    throw AssertionError("${description.methodName.take(24)}: $engineErr | ${t.message}", t)
                 }
             }
         }
