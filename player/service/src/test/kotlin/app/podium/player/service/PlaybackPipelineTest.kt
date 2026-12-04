@@ -1,12 +1,8 @@
-@file:OptIn(UnstableApi::class)
-
 package app.podium.player.service
 
 import android.content.Context
 import android.os.Looper
-import androidx.annotation.OptIn
 import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
 import androidx.media3.test.utils.TestExoPlayerBuilder
 import androidx.media3.test.utils.robolectric.TestPlayerRunHelper
 import androidx.test.core.app.ApplicationProvider
@@ -66,51 +62,32 @@ class PlaybackPipelineTest {
 
     private val engine: PodiumPlaybackEngine
 
-    private val logBuffer = java.io.ByteArrayOutputStream()
-    private val previousLogStream = org.robolectric.shadows.ShadowLog.stream
-
-    @get:org.junit.Rule
-    val captureRule = org.junit.rules.TestRule { base, description ->
-        object : org.junit.runners.model.Statement() {
-            override fun evaluate() {
-                try {
-                    base.evaluate()
-                } catch (t: Throwable) {
-                    val raw = logBuffer.toString().lines().filter { it.isNotBlank() }
-                    val engineErr = raw.lastOrNull { "PodiumEngine" in it && "could not resolve" in it }
-                        ?.substringAfter("could not resolve ")
-                        ?: raw.filter { ("E/" in it || "W/" in it || "Exception" in it) && "WakeLockManager" !in it }
-                            .ifEmpty { raw }
-                            .takeLast(2)
-                            .joinToString(" | ")
-                    throw AssertionError("${description.methodName.take(24)}: $engineErr | ${t.message}", t)
-                }
-            }
-        }
-    }
-
     init {
-        org.robolectric.shadows.ShadowLog.stream = java.io.PrintStream(logBuffer)
         registry.register(primary)
         registry.register(mirror)
         catalog.remember(primary.allTracks() + mirror.allTracks())
         engine = PodiumPlaybackEngine(context, deps) { ctx, mediaSourceFactory ->
-            TestExoPlayerBuilder(ctx).setMediaSourceFactory(mediaSourceFactory).build().also {
-                it.addAnalyticsListener(androidx.media3.exoplayer.util.EventLogger())
-            }
+            TestExoPlayerBuilder(ctx).setMediaSourceFactory(mediaSourceFactory).build()
         }
     }
 
     @After
-    fun tearDown() {
-        org.robolectric.shadows.ShadowLog.stream = previousLogStream
-        engine.release()
-    }
+    fun tearDown() = engine.release()
 
     private fun t(title: String): Track = primary.allTracks().first { it.title == title }
 
-    private fun play(vararg titles: String) = runBlocking {
-        assertTrue(engine.playContext(titles.map { t(it).id }, 0, "Test", shuffle = false))
+    private fun play(vararg titles: String) {
+        runBlocking {
+            assertTrue(engine.playContext(titles.map { t(it).id }, 0, "Test", shuffle = false))
+        }
+        // Let background WAV generation on Dispatchers.IO resume onto MainLooper before
+        // TestPlayerRunHelper enters its tight looper spin (avoids CI CPU starvation).
+        val looper = shadowOf(Looper.getMainLooper())
+        var waited = 0
+        while (engine.queue.state.value.current?.selection == null && engine.lastError == null && waited++ < 250) {
+            Thread.sleep(10)
+            looper.idle()
+        }
     }
 
     @Test
