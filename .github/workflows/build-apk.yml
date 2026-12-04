@@ -94,12 +94,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION_NAME: ${{ steps.build_release.outputs.version_name }}
         run: |
+          set -o pipefail
           TAG="v${VERSION_NAME}"
-          gh release delete "$TAG" --yes || true
-          gh release create "$TAG" "${{ runner.temp }}/music.apk" \
-            --title "Music ${TAG}" \
-            --notes "Music ${TAG} (${{ github.sha }})" \
-            --latest
+          for attempt in 1 2 3; do
+            gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+            if gh release create "$TAG" "${{ runner.temp }}/music.apk" \
+              --title "Music ${TAG}" \
+              --notes "Music ${TAG} (${{ github.sha }})" \
+              --latest 2>&1 | tee release_out.log; then
+              exit 0
+            fi
+            echo "Release attempt ${attempt} failed, retrying..."
+            sleep 5
+          done
+          echo "::error::$(tail -n 5 release_out.log | tr '\n' ' ')"
+          exit 1
 
       - name: Build Debug APK (unsigned fallback)
         if: steps.signing.outputs.enabled != 'true'
