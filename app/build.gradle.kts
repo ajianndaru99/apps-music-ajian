@@ -81,6 +81,11 @@ android {
             signingConfig = signingConfigs.findByName("release")
         }
     }
+    testOptions {
+        unitTests.all {
+            it.maxHeapSize = "2g"
+        }
+    }
 }
 
 dependencies {
