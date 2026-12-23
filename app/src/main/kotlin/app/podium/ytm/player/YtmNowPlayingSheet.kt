@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -70,8 +71,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.podium.AppGraph
+import app.podium.core.common.Outcome
 import app.podium.core.designsystem.artwork.LocalArtworkLoader
 import app.podium.core.designsystem.tonal.TonePalette
+import app.podium.core.model.ArtistId
+import app.podium.core.model.PlaylistId
+import app.podium.core.model.Track
 import app.podium.feature.online.OnlineActions
 import app.podium.player.api.PlayIntent
 import app.podium.player.api.PlaybackStatus
@@ -81,6 +86,7 @@ import app.podium.ytm.YtmTheme
 import app.podium.ytm.formatDurationMs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,6 +97,8 @@ fun YtmNowPlayingSheet(
     graph: AppGraph,
     actions: OnlineActions,
     onDismiss: () -> Unit,
+    onOpenArtist: (ArtistId, String) -> Unit = { _, _ -> },
+    onOpenCollection: (PlaylistId, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val colors = YtmTheme.colors
@@ -137,6 +145,79 @@ fun YtmNowPlayingSheet(
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 140.dp.toPx() }
     val dismissOffsetY = remember { Animatable(0f) }
+
+    var currentTrack by remember(item?.trackId) {
+        mutableStateOf<Track?>(item?.trackId?.let { graph.catalog.cached(it) })
+    }
+    var resolvingLink by remember(item?.trackId) { mutableStateOf(false) }
+
+    LaunchedEffect(item?.trackId) {
+        val id = item?.trackId ?: return@LaunchedEffect
+        if (currentTrack == null) {
+            currentTrack = withContext(Dispatchers.IO) {
+                (graph.catalog.get(id) as? Outcome.Success)?.value
+            }
+        }
+    }
+
+    fun openCurrentArtist() {
+        val playing = item ?: return
+        val knownArtist = currentTrack?.primaryArtists?.firstOrNull { it.id != null }
+        val knownId = knownArtist?.id
+        if (knownId != null) {
+            onDismiss()
+            onOpenArtist(knownId, knownArtist.name.ifBlank { playing.artistDisplay })
+            return
+        }
+        val query = playing.artistDisplay.substringBefore(",").substringBefore(" feat.").substringBefore(" ft.").trim()
+        if (query.isEmpty() || resolvingLink) return
+        scope.launch {
+            resolvingLink = true
+            try {
+                val res = graph.online.search(query, offset = 0, limit = 5)
+                    .firstOrNull { it is Outcome.Success } as? Outcome.Success
+                val artists = res?.value?.artists.orEmpty()
+                val match = artists.firstOrNull { it.name.equals(query, ignoreCase = true) }
+                    ?: artists.firstOrNull()
+                if (match != null) {
+                    onDismiss()
+                    onOpenArtist(match.id, match.name)
+                }
+            } finally {
+                resolvingLink = false
+            }
+        }
+    }
+
+    fun openCurrentAlbum() {
+        val playing = item ?: return
+        val knownAlbum = currentTrack?.album
+        val knownId = knownAlbum?.id
+        if (knownId != null) {
+            onDismiss()
+            onOpenCollection(PlaylistId(knownId.value), knownAlbum.title)
+            return
+        }
+        val albumTitle = playing.albumTitle?.trim().orEmpty()
+        if (albumTitle.isEmpty() || resolvingLink) return
+        scope.launch {
+            resolvingLink = true
+            try {
+                val query = "$albumTitle ${playing.artistDisplay}".trim()
+                val res = graph.online.search(query, offset = 0, limit = 5)
+                    .firstOrNull { it is Outcome.Success } as? Outcome.Success
+                val albums = res?.value?.albums.orEmpty()
+                val match = albums.firstOrNull { it.title.equals(albumTitle, ignoreCase = true) }
+                    ?: albums.firstOrNull()
+                if (match != null) {
+                    onDismiss()
+                    onOpenCollection(PlaylistId(match.id.value), match.title)
+                }
+            } finally {
+                resolvingLink = false
+            }
+        }
+    }
 
     val swipeDownModifier = Modifier.pointerInput(Unit) {
         detectVerticalDragGestures(
@@ -194,14 +275,32 @@ fun YtmNowPlayingSheet(
                         modifier = Modifier.size(30.dp),
                     )
                 }
-                Text(
-                    text = item?.albumTitle ?: "Now playing",
-                    style = YtmTheme.type.labelMedium,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                )
+                val canClickAlbum = !item?.albumTitle.isNullOrBlank()
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = canClickAlbum) { openCurrentAlbum() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = item?.albumTitle ?: "Now playing",
+                        style = YtmTheme.type.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (canClickAlbum) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Open album",
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
                 Spacer(Modifier.width(48.dp))
             }
 
@@ -257,13 +356,31 @@ fun YtmNowPlayingSheet(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = item.artistDisplay,
-                                        style = YtmTheme.type.bodyLarge,
-                                        color = colors.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    val canClickArtist = item.artistDisplay.isNotBlank()
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable(enabled = canClickArtist) { openCurrentArtist() }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = item.artistDisplay,
+                                            style = YtmTheme.type.bodyLarge,
+                                            color = colors.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (canClickArtist) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                contentDescription = "Open artist",
+                                                tint = colors.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
                                 }
                                 IconButton(onClick = { graph.favorites.toggle(item.trackId) }) {
                                     Icon(

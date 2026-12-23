@@ -119,7 +119,10 @@ class MediaControllerPlaybackController(
     override fun play() = withController { it.play() }
     override fun pause() = withController { it.pause() }
     override fun togglePlayPause() = withController { if (it.playWhenReady) it.pause() else it.play() }
-    override fun next() = withController { it.seekToNext() }
+    override fun next() = withController {
+        it.seekToNext()
+        it.play()
+    }
     override fun previous() = withController { it.seekToPrevious() }
     override fun seekTo(positionMs: Long) = withController { it.seekTo(positionMs) }
 

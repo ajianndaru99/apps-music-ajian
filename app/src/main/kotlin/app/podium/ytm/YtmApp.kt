@@ -236,6 +236,14 @@ fun YtmApp(
                     graph = graph,
                     actions = actions,
                     onDismiss = { nowPlayingOpen = false },
+                    onOpenArtist = { id, name ->
+                        nowPlayingOpen = false
+                        tabState.navigate(YtmRoute.Artist(id, name))
+                    },
+                    onOpenCollection = { id, title ->
+                        nowPlayingOpen = false
+                        tabState.navigate(YtmRoute.Collection(id, title))
+                    },
                 )
             }
 
